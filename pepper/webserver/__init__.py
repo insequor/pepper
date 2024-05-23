@@ -55,7 +55,7 @@ class UvicornServer(multiprocessing.Process):
 
     
 app = FastAPI()
-app.mount("/static", StaticFiles(directory=Path(r"D:\Workdir\personal\pepper", "pepper", "webserver", "static")), name="static")
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 app.include_router(routers.router)
 
 app.add_middleware(
