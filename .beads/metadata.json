@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "pepper",
+  "project_id": "054ef797-b33e-4aab-9ae2-48a03563351e"
+}

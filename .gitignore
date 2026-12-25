@@ -7,3 +7,10 @@ distribute-0.6.15.tar.gz
 .venv
 __pycache__
 ignore
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
