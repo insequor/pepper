@@ -326,7 +326,9 @@ class OptionState (BaseState):
         name = getattr(command, 'internallyUsedName', 'XXX')
         self.title = name + '...'
         try:
-            self.options = command.options
+            self.options = list(command.options)
+            # Like the command state: the first option is selected until the user types
+            self.selectedIdx = 0 if self.options else -1
         except Exception as error:
             logger.exception(error)
 
