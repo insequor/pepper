@@ -1,58 +1,81 @@
 """
+    Pepper entry point: a single process
+
+    * Hotkey thread: RegisterHotKey message loop, hands activations over through a queue
+    * UI thread (main): tkinter prompt window and the controller; commands run here as well for now
 """
 # Standard Imports
 import logging
-import multiprocessing
-import os
+import queue
+import signal
+import sys
+import tkinter as tk
 
-# Third Party Imports 
+# Third Party Imports
 
 # Internal Imports
-from pepper import commandprompt as cp
-from pepper import webserver as ws
-from pepper.app import App 
+from pepper import settings
+from pepper.commandprompt.commander import manager
+from pepper.commandprompt.controller import Controller
+from pepper.commandprompt.hotkey import HotkeyListener, parseHotkey
+from pepper.commandprompt.prompt import PromptWindow
 
 
-def main():
-    # Also reached through the `pepper` console script, where the __main__ block below does not run
-    logging.basicConfig(level=os.environ.get("LOGLEVEL", "DEBUG"))
+# How often the UI thread checks for hotkey activations (and lets Python handle Ctrl+C)
+POLL_INTERVAL_MS = 15
+
+
+def main() -> int:
+    logging.basicConfig(level=settings.LOGLEVEL)
     logger = logging.getLogger("PEPPER")
-    logger.setLevel(os.environ.get("LOGLEVEL", "DEBUG"))
     logger.info("START")
 
-    connection, childConnection = multiprocessing.Pipe()
-    apps: list[App] = [
-        ws.App(),
-        cp.App()
-    ]
+    hotkey = parseHotkey(settings.HOTKEY)
+    activations: queue.SimpleQueue[int] = queue.SimpleQueue()
+    listener = HotkeyListener(hotkey, activations.put)
 
-    for app in apps:
-        app.start(childConnection)
+    root = tk.Tk()
+    prompt = PromptWindow(root)
+    controller = Controller(prompt, activationKey=hotkey.vk, onDeactivated=listener.switchToggleOff)
+    prompt.controller = controller
 
-    # Here we loop till we recive the close request
-    while True:
-        msg = connection.recv()
-        logger.debug(f"    Received: {msg}")
-        # for app in apps:
-        #    app.onMessage(msg)
-        # Send the received message to all children
-        connection.send(msg)
-
-        match msg["key"]:
+    def onMessage(msg: str, data):
+        match msg:
             case "exit":
-                break 
+                logger.debug("exit requested")
+                root.after(0, root.quit)
             case _:
-                pass 
-        
-    logger.debug("close request is received, we are ending the application")
+                logger.warning(f"Unknown message: {msg}")
 
-    # We already send the exit message in above loop. Normally the apps should be listening and honoring 
-    # that request. This is for the cases where they do not listen the connections
-    for app in apps:
-        app.stop()
+    manager.messageHandler = onMessage
 
+    if not listener.startAndWait():
+        root.destroy()
+        return 1
+
+    def poll():
+        try:
+            while True:
+                target = activations.get_nowait()
+                # Our own (hidden) window can be the foreground one, e.g. right after start up
+                controller.activate(None if target == prompt.hwnd else target)
+        except queue.Empty:
+            pass
+        root.after(POLL_INTERVAL_MS, poll)
+
+    poll()
+    signal.signal(signal.SIGINT, lambda *_: root.quit())
+    logger.info(f"Ready, press '{hotkey.text}' to open the command prompt")
+    try:
+        root.mainloop()
+    finally:
+        listener.switchToggleOff()
+        listener.stop()
+        listener.join(timeout=2)
+        root.destroy()
     logger.info("END")
-    
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

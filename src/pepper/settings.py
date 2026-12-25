@@ -4,5 +4,7 @@
 # Standard Imports
 import os
 
-# Port for the local web server. 8080 is often taken (WSL, dev servers), so default to something less common
-SERVER_PORT = int(os.environ.get("PEPPER_PORT", "8765"))
+# Hotkey to bring up the command prompt, e.g. "capslock", "f13", "ctrl+alt+space"
+HOTKEY = os.environ.get("PEPPER_HOTKEY", "capslock")
+
+LOGLEVEL = os.environ.get("LOGLEVEL", "DEBUG")
