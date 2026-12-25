@@ -1,6 +1,7 @@
 """
-    agents/<name>: start an agent (Claude Code by default) in a predefined folder
+    agents: start an agent (Claude Code by default) in a predefined folder
 
+    The configured agents are the options of the command: type "agents", choose one (e.g. "librarian").
     Opens a new terminal window in the agent's folder and starts the agent CLI with the agent's arguments.
     The CLI runs inside "cmd /k", so the window stays open at a prompt in that folder when the agent exits.
     Agents are defined in agents_settings.py / agents_settings_local.py.
@@ -15,10 +16,10 @@ import subprocess
 # Third Party Imports
 
 # Internal Imports
-from pepper.commands.agents_settings import Settings
+from pepper.commands.agents_settings import loadSettings
 
 
-PREFIX = "agents/"
+NAME = "agents"
 
 logger = logging.getLogger("AGENTS")
 
@@ -68,12 +69,21 @@ class Command:
 
     def __init__(self, ui, wx, manager):
         self.manager = manager
-        self.names = [PREFIX + name for name in Settings["agents"]]
+        self.names = [NAME]
+
+    @property
+    def options(self) -> list[str]:
+        """The configured agents, read from the settings each time so edits apply without a restart"""
+        return sorted(loadSettings()["agents"])
 
     def execute(self, name, option):
-        agentName = name.removeprefix(PREFIX)
-        agent = Settings["agents"][agentName]
-        launch = buildLaunch(agentName, agent, Settings, resolveTerminal(Settings))
+        settings = loadSettings()
+        agentName = option.strip()
+        if agentName not in settings["agents"]:
+            logger.warning(f"Unknown agent '{agentName}', configure it in agents_settings_local.py")
+            return False
+        agent = settings["agents"][agentName]
+        launch = buildLaunch(agentName, agent, settings, resolveTerminal(settings))
         logger.debug(f"Starting agent '{agentName}': {launch.args} in {launch.cwd}")
         subprocess.Popen(
             launch.args,

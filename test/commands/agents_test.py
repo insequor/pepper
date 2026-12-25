@@ -48,17 +48,28 @@ class AgentsTestCase:
             raised = True
         expect(raised) == True
 
-    @test_that("Each configured agent becomes an agents/<name> command")
+    @test_that("There is a single 'agents' command, the configured agents are its options")
     def _(_):
-        saved = dict(agents.Settings["agents"])
+        original = agents.loadSettings
         try:
-            agents.Settings["agents"].clear()
-            agents.Settings["agents"].update({"librarian": {"folder": FOLDER}, "coder": {"folder": FOLDER}})
-            expect(sorted(agents.Command(None, None, None).names)) == ["agents/coder", "agents/librarian"]
+            agents.loadSettings = lambda: {**SETTINGS, "agents": {"librarian": {"folder": FOLDER}, "coder": {"folder": FOLDER}}}
+            command = agents.Command(None, None, None)
+            expect(command.names) == ["agents"]
+            expect(command.options) == ["coder", "librarian"]
         finally:
-            agents.Settings["agents"].clear()
-            agents.Settings["agents"].update(saved)
+            agents.loadSettings = original
 
+    @test_that("Without configured agents the command is still there, with no options")
+    def _(_):
+        original = agents.loadSettings
+        try:
+            agents.loadSettings = lambda: {**SETTINGS, "agents": {}}
+            command = agents.Command(None, None, None)
+            expect(command.names) == ["agents"]
+            expect(command.options) == []
+            expect(command.execute("agents", "librarian")) == False
+        finally:
+            agents.loadSettings = original
 
 if __name__ == "__main__":
     run()

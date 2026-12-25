@@ -28,9 +28,10 @@ Set `PEPPER_HOTKEY` to use another hotkey, e.g. `ctrl+alt+space`.
 
 ## Agents
 
-`agents/<name>` commands open a new terminal window (Windows Terminal if available) in a predefined folder and
+The `agents` command lists your agents as options; choosing one opens a new terminal window (Windows Terminal if available) in a predefined folder and
 start Claude Code there with predefined arguments. When the agent exits, the window stays open at a prompt in that
-folder. Define your agents in `src/pepper/commands/agents_settings_local.py` (not committed):
+folder. Define your agents in `src/pepper/commands/agents_settings_local.py` (not committed, read each time the
+agents are listed, so no restart is needed):
 
 ```python
 Settings = {
