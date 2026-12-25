@@ -1,0 +1,36 @@
+[project]
+name = "pepper"
+version = "0.1.0"
+description = "Keyboard-driven command prompt (CapsLock) with app-aware actions"
+readme = "README.md"
+authors = [
+    { name = "Ozgur Yuksel", email = "ozgur.yuksel@siemens.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168.4",
+    "keyboard>=0.13.5",
+    "nicegui>=4.2.0",
+    "pynput>=1.8.2",
+    "pytz>=2026.6",
+    "pywebview>=6.2.1",
+    "pywin32>=312",
+    "pywinauto>=0.6.9",
+    "uvicorn>=0.58.0",
+    "web-py>=0.76",
+]
+
+[project.scripts]
+pepper = "pepper.app.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "expect-py",
+]
+
+[tool.uv.sources]
+expect-py = { git = "https://github.com/insequor/expect.py.git", rev = "expect" }

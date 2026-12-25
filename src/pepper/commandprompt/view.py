@@ -30,7 +30,7 @@ class Api:
         self.__hideWhenRequested = False 
         self.__ignoreShowHideRequest = False 
         self.__logger = logging.getLogger("COMMANDPROMPT")
-        commander.Manager.commandsFolder = Path(".", "pepper", "commands")
+        commander.Manager.commandsFolder = commander.COMMANDS_FOLDER
         self.commander = commander.Manager()
         self.__logger.debug(f"COMMAND Object is {self.commander}")
         self.commander.refresh()

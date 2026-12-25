@@ -23,6 +23,6 @@
     "reportUnusedImport": false,
     "reportUnboundVariable": false,
   
-    "pythonVersion": "3.10",
+    "pythonVersion": "3.14",
     "pythonPlatform": "Windows"
   }

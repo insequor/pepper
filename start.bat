@@ -1,1 +1,1 @@
-pipenv run python -m pepper.app
+uv run pepper

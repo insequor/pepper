@@ -19,6 +19,10 @@ from typing import Any
 from pepper import applications
 
 
+# Folder containing the built-in command scripts
+COMMANDS_FOLDER = Path(__file__).resolve().parent.parent / "commands"
+
+
 __doc__ = \
 """
 Commander module which defines the basic structure to define and manage commands. 
@@ -57,7 +61,7 @@ class Singleton:
 
 class Manager(Singleton):
     #-- Location for command scripts are
-    commandsFolder: Path
+    commandsFolder: Path = COMMANDS_FOLDER
     
     #
     commandModules = {}

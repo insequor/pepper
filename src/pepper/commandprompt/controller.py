@@ -6,6 +6,8 @@
 from dataclasses import dataclass 
 import logging 
 from pathlib import Path 
+import threading
+import time
 from typing import Any 
 
 # Third Party Imports
@@ -16,7 +18,7 @@ from pywinauto.controls.hwndwrapper import HwndWrapper
 
 # Internal Imports
 from pepper import applications 
-from .commander import Manager, manager
+from .commander import COMMANDS_FOLDER, Manager, manager
 
 
 __doc__ = """
@@ -466,8 +468,16 @@ class Controller:
         self.__commandState = CommandState(self)
         self.__optionState = OptionState(self)
         self.__state = None
+
+        # Activation is requested from the keyboard hook thread but performed on another thread (after a
+        # round trip through the main process). Key events received in between are buffered and replayed
+        # once the activation is completed, otherwise they are processed against a stale state.
+        self.__lock = threading.Lock()
+        self.__activationPending = False
+        self.__pendingKeys: list[tuple[str, KeyboardEvent]] = []
+        self.__activationRequestedAt = 0.0
         
-        Manager.commandsFolder = Path(".", "pepper", "commands")
+        Manager.commandsFolder = COMMANDS_FOLDER
         manager.refresh()
 
         self.handler = handler
@@ -491,6 +501,22 @@ class Controller:
         if self.__hookManager:
             self.__hookManager.stop()
     
+    # Fail-safe: if an activation never completes we must not keep swallowing the keyboard
+    ACTIVATION_TIMEOUT = 2.0
+
+    def __bufferIfActivationPending(self, kind: str, evt: KeyboardEvent) -> bool:
+        """Called from the keyboard hook thread. Returns True if the event is buffered (and should be suppressed)"""
+        with self.__lock:
+            if not self.__activationPending:
+                return False
+            if time.monotonic() - self.__activationRequestedAt > Controller.ACTIVATION_TIMEOUT:
+                logging.getLogger("CONTROLLER").warning("Activation did not complete in time, releasing the keyboard")
+                self.__activationPending = False
+                self.__pendingKeys = []
+                return False
+            self.__pendingKeys.append((kind, evt))
+            return True
+
     #---
     def __onKeyUp(self, evt: KeyboardEvent):
         '''
@@ -507,6 +533,9 @@ class Controller:
         if  key.id in KeyInfo.modifiers:
             KeyInfo.modifiers[key.id] = False
             return True
+
+        if self.__bufferIfActivationPending("up", evt):
+            return False
                 
         if self.__state:
             return self.__state.onKeyUp(key)
@@ -531,13 +560,20 @@ class Controller:
         if  key.id in KeyInfo.modifiers:
             KeyInfo.modifiers[key.id] = True
             return True
+
+        if self.__bufferIfActivationPending("down", evt):
+            return False
+
+        with self.__lock:
+            if self.__state is None and key.id == KeyInfo.activation:
+                self.__activationPending = True
+                self.__activationRequestedAt = time.monotonic()
+                self.__pendingKeys = []
+                manager.sendMessage("activate", (None, None))
+                return False
         
         if self.__state:
             return self.__state.onKeyDown(key)
-        elif key.id == KeyInfo.activation:
-            # self.activate(self.__commandState, evt)
-            manager.sendMessage("activate", (None, None))
-            return False
         return True
 
     #---
@@ -578,11 +614,34 @@ class Controller:
                 self.keyboard_focused = None 
 
         assert(state)
-        if self.__state:
-            self.__state.deactivate()
-        self.__state = state
-        self.__state.activate(manager.command)
-        self.handler.onControllerMessage(ControllerHandler.activated)
+        try:
+            if self.__state:
+                self.__state.deactivate()
+            state.activate(manager.command)
+            self.handler.onControllerMessage(ControllerHandler.activated)
+        except Exception:
+            logging.exception("Activation failed")
+            with self.__lock:
+                self.__activationPending = False
+                self.__pendingKeys = []
+            return
+
+        with self.__lock:
+            # Publish the state only once it is fully activated, then replay the keys received meanwhile.
+            # The lock is held during the replay so new key events are processed after the buffered ones
+            self.__state = state
+            pendingKeys, self.__pendingKeys = self.__pendingKeys, []
+            self.__activationPending = False
+            for kind, evt in pendingKeys:
+                key = KeyInfo(evt)
+                logging.getLogger("CONTROLLER").debug(f"Replay  {kind:4} vk={key.id:#04x}")
+                try:
+                    if kind == "down":
+                        state.onKeyDown(key)
+                    else:
+                        state.onKeyUp(key)
+                except Exception:
+                    logging.exception("Could not replay the key event")
 
     #---
     def execute(self, entry, evt):

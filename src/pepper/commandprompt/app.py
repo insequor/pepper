@@ -11,6 +11,7 @@ import os
 # Internal Imports
 from .quickaccess import listenKeyboard
 from .view import startWebView
+from pepper.settings import SERVER_PORT
 
 class App:
     stopRequested: bool = False
@@ -23,7 +24,7 @@ class App:
         logger.info("START")
         self.processes = [
             Process(target=listenKeyboard, args=(connection,), daemon=True), 
-            Process(target=startWebView, args=(connection, f'http://localhost:8080/show'), daemon=True)
+            Process(target=startWebView, args=(connection, f'http://localhost:{SERVER_PORT}/show'), daemon=True)
         ]
         for process in self.processes:
             process.start()
