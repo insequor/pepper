@@ -26,8 +26,25 @@ keyboard hook is used, the hotkey is registered with Windows (`RegisterHotKey`).
 
 Set `PEPPER_HOTKEY` to use another hotkey, e.g. `ctrl+alt+space`.
 
+## Agents
+
+`agents/<name>` commands open a new terminal window (Windows Terminal if available) in a predefined folder and
+start Claude Code there with predefined arguments. When the agent exits, the window stays open at a prompt in that
+folder. Define your agents in `src/pepper/commands/agents_settings_local.py` (not committed):
+
+```python
+Settings = {
+    "agents": {
+        "librarian": {"folder": r"D:\Notes", "args": ["--model", "opus"], "title": "Librarian"},
+    },
+}
+```
+
+See `src/pepper/commands/agents_settings.py` for all options.
+
 ## Running the tests
 
 ```
 uv run python test/commandprompt/commander_test.py
+uv run python test/commands/agents_test.py
 ```
