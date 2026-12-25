@@ -65,8 +65,8 @@ class CommanderTestCase:
         manager = commander.manager
         manager.command = None
         options = manager.getOptions()
-        require("capslock").in_(options)
-        manager.command = "capslock"
+        require("help").in_(options)
+        manager.command = "help"
         expect(manager.command).is_not(None)
         expect(manager.command.__class__.__module__) == "builtins_"
 

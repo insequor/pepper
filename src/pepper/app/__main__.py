@@ -36,7 +36,7 @@ def main() -> int:
 
     root = tk.Tk()
     prompt = PromptWindow(root)
-    controller = Controller(prompt, activationKey=hotkey.vk, onDeactivated=listener.switchToggleOff)
+    controller = Controller(prompt, activationKey=hotkey.vk)
     prompt.controller = controller
 
     def onMessage(msg: str, data):
@@ -69,7 +69,6 @@ def main() -> int:
     try:
         root.mainloop()
     finally:
-        listener.switchToggleOff()
         listener.stop()
         listener.join(timeout=2)
         root.destroy()

@@ -26,7 +26,6 @@ class Command:
         self.manager = manager
         
         self.__functions = {
-            'capslock' : self.__capslock,
             'exit' : self.__exit, 
             'help' : self.__help,
             'hide log window' : self.__hideLogWindow,
@@ -37,10 +36,6 @@ class Command:
         self.names = self.__functions.keys()
         
     
-    #---
-    def __capslock(self):
-        self.ui.sendKeys('{CAPSLOCK}')
-        
     #---
     def __exit(self):
         commander.manager.sendMessage("exit")

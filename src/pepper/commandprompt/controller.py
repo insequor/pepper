@@ -375,7 +375,7 @@ class KeyInfo:
     ignored = [win32con.VK_HOME, win32con.VK_RETURN]
 
     # The key of the registered hotkey, set by the Controller
-    activation = win32con.VK_CAPITAL
+    activation = win32con.VK_F13
 
     cancel = win32con.VK_ESCAPE
 
@@ -401,7 +401,7 @@ class Controller:
     # Time given to the target window to process getting the focus back before a command runs
     FOCUS_SETTLE_TIME = 0.05
 
-    def __init__(self, handler: ControllerHandler, activationKey: int = win32con.VK_CAPITAL,
+    def __init__(self, handler: ControllerHandler, activationKey: int = win32con.VK_F13,
                  onDeactivated: Callable[[], None] | None = None):
         KeyInfo.activation = activationKey
         self.handler = handler
@@ -452,7 +452,8 @@ class Controller:
     def activate(self, targetHwnd: int | None):
         """Hotkey is pressed while targetHwnd was in the foreground"""
         if self.__state is not None:
-            logger.debug("Already active, ignoring the activation")
+            # Hotkey pressed again while open: just make sure the prompt has the focus
+            self.handler.onControllerMessage(ControllerHandler.activated)
             return
         self.targetHwnd = targetHwnd
         try:
@@ -474,6 +475,12 @@ class Controller:
 
     #---
     def cancel(self):
+        self.__deactivate()
+
+    #---
+    def abandon(self):
+        """The prompt lost the focus (e.g. the user clicked elsewhere): close without taking the focus back"""
+        self.targetHwnd = None
         self.__deactivate()
 
     #---
