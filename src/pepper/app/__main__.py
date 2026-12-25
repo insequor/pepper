@@ -14,6 +14,8 @@ from pepper.app import App
 
 
 def main():
+    # Also reached through the `pepper` console script, where the __main__ block below does not run
+    logging.basicConfig(level=os.environ.get("LOGLEVEL", "DEBUG"))
     logger = logging.getLogger("PEPPER")
     logger.setLevel(os.environ.get("LOGLEVEL", "DEBUG"))
     logger.info("START")
@@ -53,5 +55,4 @@ def main():
     
 
 if __name__ == "__main__":
-    logging.basicConfig(level="DEBUG")
     main()

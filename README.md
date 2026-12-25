@@ -11,4 +11,20 @@ Pepper replaces the nsqrCommander repo which was the start of this project. Pepp
 
 ## How to start
 
-> pipenv run python -m pepper.app
+Requires [uv](https://docs.astral.sh/uv/) and Windows.
+
+```
+uv sync
+uv run pepper
+```
+
+Press `CapsLock` to open the command prompt. Either hold it while typing and release to execute (quasimodal), or
+tap it, type, and press `Enter` (`Esc` cancels). The `exit` command closes the application.
+
+The local web server listens on port 8765 by default, override it with the `PEPPER_PORT` environment variable.
+
+## Running the tests
+
+```
+uv run python test/commandprompt/commander_test.py
+```

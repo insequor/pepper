@@ -17,7 +17,7 @@ class CommanderTestCase:
 
     @test_that("getAvailableCommands returns the list of commands in our commands folder")
     def _(_):
-        source = Path("pepper", "commands")
+        source = commander.COMMANDS_FOLDER
         commands = commander.getAvailableCommands(source)
         names = {entry for entry in source.glob("*.py") if not entry.stem.endswith("_settings")}
         expect(commands).length(len(names))
@@ -29,14 +29,14 @@ class CommanderTestCase:
 
     @test_that("getAvailableCommandScripts returns the list of files in our commands folder")
     def _(_):
-        source = Path("pepper", "commands")
+        source = commander.COMMANDS_FOLDER
         scripts = commander.getAvailableCommandScripts(source)
         names = {entry for entry in source.glob("*.py") if not entry.stem.endswith("_settings")}
         expect(set(scripts)) == names
 
     @test_that("Manager.refresh would load all the commands from given path")
     def _(_):
-        commander.Manager.commandsFolder = Path("pepper", "commands")
+        commander.Manager.commandsFolder = commander.COMMANDS_FOLDER
         manager = commander.manager
         expect(manager.commands) == []
         manager.refresh()

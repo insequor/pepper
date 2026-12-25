@@ -48,11 +48,11 @@ class Command:
 
         self.__database = {}
         try:
-            fileName = Path("data", "datalanguages.cfg")
+            fileName = Path(__file__).resolve().parent.parent / "data" / "datalanguages.cfg"
             fp = codecs.open(str(fileName), 'r', 'utf-8')
             for line in fp.readlines():
                 #remove the end of line
-                line = line[:len(line)-2]
+                line = line.rstrip("\r\n")
                 data = line.split('|')
                 if len(data) == 2:
                     self.__database[data[0]] = data[1]

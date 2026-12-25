@@ -16,7 +16,7 @@ from pepper.commandprompt import commander
 
 
 class WebTemplate(web.template.render):
-    renderPath: Path = Path(".") / "pepper" / "webserver" / 'templates'
+    renderPath: Path = Path(__file__).resolve().parent.parent / "templates"
     
     def __init__(self) -> None:
         super().__init__(WebTemplate.renderPath)

@@ -30,7 +30,7 @@ class Command:
             case "execute":
                 try:
                     cmd = [
-                        "pipenv",
+                        "uv",
                         "run",
                         "python",
                         r"spikes\script.py"
