@@ -3,114 +3,63 @@
 #=============================================================================
 
 # Standard Imports
-from dataclasses import dataclass 
-import logging 
-from pathlib import Path 
-import threading
+from dataclasses import dataclass
+import logging
 import time
-from typing import Any 
+from typing import Callable
 
 # Third Party Imports
-import win32con 
-from pynput import keyboard 
+import win32con
 import win32gui
-from pywinauto.controls.hwndwrapper import HwndWrapper
 
 # Internal Imports
-from pepper import applications 
+from pepper import applications
 from .commander import COMMANDS_FOLDER, Manager, manager
 
 
 __doc__ = """
-    Controller instance to handle windows messages without the need of a UI
+    Controller: the state machine of the command prompt
 
-    evt parameter can deliver the window handle (evt.Window) and window name 
-    (evt.WindowName) when the event is generated. So it is possible to make something
-    like Enso what Enso does, we just need to keep the window handle when the application
-    is triggered (CapsLock key is pressed?)
+    Activation comes from the registered hotkey (with the window which was in the foreground at that
+    moment), key events come from the prompt window, which has the focus while the controller is active.
+    When the controller is deactivated the focus is given back to that window before a command runs.
+    Everything runs on the UI thread.
+
+    Interaction:
+        * Quasimodal: hold the activation key, type, release the activation key to execute
+        * Non-quasimodal: tap the activation key, type, press Enter to execute
+        * Esc cancels
 """
 
-#=============================================================================
-#===Messages to be send...
-#=============================================================================
+logger = logging.getLogger("CONTROLLER")
 
 
 @dataclass(kw_only=True)
 class KeyboardEvent:
-    KeyID: int 
-    Ascii: str 
+    KeyID: int      # Windows virtual key code
+    Ascii: str      # Typed character, empty if the key does not produce one
 
-
-class KeyboardListener(keyboard.Listener):
-    def __init__(self):
-        self.KeyDown = None 
-        self.KeyUp = None 
-
-        def win32EventFilter(msg, data):
-            return self.win32EventFilter(msg, data)
-        
-        super().__init__(
-            win32_event_filter=win32EventFilter,
-            suppress=False
-        ) 
-
-    def win32EventFilter(self, msg=None, data=None):
-        """ Return True if you want to process the event, otherwise False """
-        propagate: tuple[bool, Any] | bool = True 
-        key = self._event_to_key(msg, data.vkCode)  #type: ignore
-        match key:
-            case keyboard.KeyCode():
-                ascii = key.char if key.char is not None else ""
-            case keyboard.Key.space:
-                ascii = " "
-            case _:
-                ascii = "" 
-        evt = KeyboardEvent(KeyID=data.vkCode, Ascii=ascii)  
-        match msg:
-            case win32con.WM_KEYDOWN:
-                if self.KeyDown:
-                    propagate = self.KeyDown(evt)
-            case win32con.WM_KEYUP:
-                if self.KeyUp:
-                    propagate = self.KeyUp(evt)
-            case win32con.WM_SYSKEYDOWN | win32con.WM_SYSKEYUP:
-                # This is received with windows key
-                pass 
-            case _:
-                logging.debug(f"   Unknown Keyboard Event: {msg}")
-                return
-             
-        if not propagate:
-            self.suppress_event()  # type: ignore (It looks like this method is only available for win32)
-        
 
 class ControllerHandler:
     # Message identifiers which are sent to controller handlers
     activated = 'activated'
     deactivated = 'deactivated'
-    executed = 'executed'
-    executeFailed = 'executeFailed'
-    
-    def __init__(self):
-        pass
-    
+
     def onControllerMessage(self, iMsg):
-        """
-        """
         pass
-        
+
+    def onTitleChanged(self, title: str):
+        pass
+
     def onTextChanged(self, iText, iLastEntry):
         """
         Will be called when the current text is changed. Here we can display it
         """
         pass
-        
+
     def onOptionsChanged(self, iOptions):
-        """
-        """
         pass
-        
-        
+
     def onOptionSelectionChanged(self, iOptions, iSelection):
         """
         iOptions: A list of options
@@ -123,71 +72,69 @@ class ControllerHandler:
 #
 #
 class BaseState:
-    
+
     def __init__(self, controller: "Controller"):
         object.__init__(self)
         self.controller = controller
         self.__options = []
         self.__selectedIdx = -1
         self.__entry = ''
-        self.title = []
-    
-    @property 
+        self.title = ''
+
+    @property
     def options(self):
         return self.__options
-    
+
     @options.setter
     def options(self, options):
         self.__options = options
         try:
-            # TODO: self.controller.handler.optionsChanged(self.__options)
             self.controller.handler.onOptionsChanged(self.__options)
-
-        except Exception as error: 
-            logging.exception(error)
+        except Exception as error:
+            logger.exception(error)
 
     @property
     def selectedIdx(self):
         return self.__selectedIdx
+
     @selectedIdx.setter
     def selectedIdx(self, selection):
         try:
             if selection != self.__selectedIdx:
                 max = len(self.options)
-                if selection < -1: 
+                if selection < -1:
                     self.__selectedIdx = max - 1
                 elif selection >= max:
                     self.__selectedIdx = 0
                 else:
-                    self.__selectedIdx = selection 
+                    self.__selectedIdx = selection
             self.controller.handler.onOptionSelectionChanged(self.__options, self.__selectedIdx)
-        
-        except Exception as error: 
-            logging.exception(error)
+        except Exception as error:
+            logger.exception(error)
 
     @property
     def selectedText(self):
         idx = self.selectedIdx
-        if idx >= 0 and idx < len(self.options): 
+        if idx >= 0 and idx < len(self.options):
             return self.options[idx]
         else:
             return ''
-        
+
     @property
     def entry(self):
         return self.__entry
-    
+
     @entry.setter
     def entry(self, entry):
         try:
             select = -1
-            
+
             if len(entry) > len(self.__entry):
-                oldOptions = self.options 
+                oldOptions = self.options
             else:
-                oldOptions = manager.getOptions()
+                oldOptions = self.allOptions()
             self.__entry = entry
-            
+
             newOptions = []
             for option in oldOptions:
                 if self.findFunction(option, entry) >= 0:
@@ -196,10 +143,9 @@ class BaseState:
                 select = 0
             self.options = newOptions
             self.selectedIdx = select
-            # TODO: What is the second parameter? (iLastEntry)
             self.controller.handler.onTextChanged(self.__entry, None)
-        except Exception as error: 
-            logging.exception(error)
+        except Exception as error:
+            logger.exception(error)
 
     @property
     def complatedEntry(self):
@@ -207,31 +153,26 @@ class BaseState:
         if entry == '':
             entry = self.entry
         return entry
-    
+
+    def allOptions(self) -> list[str]:
+        """Unfiltered options, used when the entry gets shorter"""
+        return []
+
     def execute(self, key):
-        try: 
-            # self.controller.execute(self.complatedEntry, key.evt)
-            manager.sendMessage("execute", (self.complatedEntry, key))
-        except Exception: 
-            logging.exception(f"Failed to execute the action: {self.complatedEntry}")
-            
+        self.controller.execute(self.complatedEntry)
+
     def cancel(self):
-        try: 
-            manager.sendMessage("cancel", None)
-            # self.controller.cancel()
-        except Exception as error: 
-            logging.exception(error)
-            
+        self.controller.cancel()
+
     def activate(self, command):
         self.__entry = ''
         self.__options = []
         self.__selectedIdx = -1
-        
+
     def deactivate(self):
-        pass 
-        
+        pass
+
     def processKeys(self, key):
-        #print 'processKeys: ' + str(key.id) + ' ' + str(self)
         try:
             if key.id == KeyInfo.activation:
                 pass
@@ -254,19 +195,15 @@ class BaseState:
                     if newPos >= 0:
                         newText = newText[:newPos]
                 self.entry = newText
-            else:
-                val = key.chr
-                #print (val, type(val), str(val))
-                #if val.isalnum() or val.isspace():
-                self.entry += val
+            elif key.chr and key.chr.isprintable():
+                self.entry += key.chr
         except Exception as error:
-            logging.exception(error)
-            
-    #--
+            logger.exception(error)
+
     def findFunction(self, option, entry):
-        assert(None)
-  
-        
+        raise NotImplementedError()
+
+
 #
 #
 #
@@ -280,30 +217,37 @@ class CommandState (BaseState):
         self.onKeyDown = self.__tKeyDown
         self.onKeyUp = self.__tKeyUp
         self.title = 'Start Typing...'
-        
+
     def activate(self, command):
         '''
             Will be called when state is activated, both command and option will be empty
             Command state always start in transient mode
-            
+
             When command state is activated it should get the command names from manager
             and update the options list
         '''
         super().activate(command)
         assert(command == None)
         assert(manager.command == None)
-        
+
         self.onKeyDown = self.__tKeyDown
         self.onKeyUp = self.__tKeyUp
-        
+
         try:
             self.options = manager.getOptions()
         except Exception as error:
-            logging.exception(error)
-        
+            logger.exception(error)
+
+    def allOptions(self) -> list[str]:
+        return manager.getOptions()
+
+    @property
+    def isTransient(self) -> bool:
+        return self.onKeyUp == self.__tKeyUp
+
     def findFunction(self, option, entry):
         return option.find(entry)
-        
+
     #
     # Internal States to handle key events
     #
@@ -312,23 +256,22 @@ class CommandState (BaseState):
     def __tKeyDown(self, key):
         '''
             This is a transient state, if any key down event is received, it should
-            switch to Quasimodal state
+            switch to Quasimodal state. Auto-repeat of the activation key is ignored
         '''
+        if key.id == KeyInfo.activation:
+            return
         self.processKeys(key)
         self.onKeyDown = self.__qmKeyDown
         self.onKeyUp = self.__qmKeyUp
-        return False
-    
+
     def __tKeyUp(self, key):
         '''
-            Since Active state is transient, here we should only receive Capslock
-            Up event and switch to Non-quasimodal state
+            Since Active state is transient, releasing the activation key switches to Non-quasimodal state
         '''
-        assert(key.id == KeyInfo.activation), f"{key.id} == {KeyInfo.activation}"
-        self.onKeyDown = self.__nqmKeyDown
-        self.onKeyUp = self.__nqmKeyUp
-        return False
-        
+        if key.id == KeyInfo.activation:
+            self.onKeyDown = self.__nqmKeyDown
+            self.onKeyUp = self.__nqmKeyUp
+
     #---Quasimodal State
     #---
     def __qmKeyDown(self, key):
@@ -336,18 +279,17 @@ class CommandState (BaseState):
             This is same with Non-quasimodal state, we simply process the keys
         '''
         self.processKeys(key)
-        return False
-    
+
     def __qmKeyUp(self, key):
         '''
-            Execute only of <Capslock> Up is received, and cancel if <ESC> Up is received
+            Execute if the activation key is released (or Enter, in case we missed the release),
+            cancel on <ESC>
         '''
-        if key.id == KeyInfo.activation:
+        if key.id in (KeyInfo.activation, KeyInfo.enter):
             self.execute(key)
         elif key.id == KeyInfo.cancel:
             self.cancel()
-        return False
-    
+
     #---Non-Quasimodal State
     #---
     def __nqmKeyDown(self, key):
@@ -355,8 +297,7 @@ class CommandState (BaseState):
             This is same with Quasimodal state, we simply process the keys
         '''
         self.processKeys(key)
-        return False
-    #---
+
     def __nqmKeyUp(self, key):
         '''
             Execute only of <Enter> Up is received, and cancel if <ESC> Up is received
@@ -365,8 +306,8 @@ class CommandState (BaseState):
             self.execute(key)
         elif key.id == KeyInfo.cancel:
             self.cancel()
-        return False
-        
+
+
 #
 #
 #
@@ -375,333 +316,226 @@ class OptionState (BaseState):
         - <Esc> Up: Deactivates the controller
         - <Enter> Up: Executes the command
     '''
-        
-    def __init___(self, controller):
-        super().__init__(controller)
-        
+
     def activate(self, command):
         '''
             Will be called when state is activated. Command is the current command instance Option is most likely empty
         '''
         BaseState.activate(self, command)
         assert(command)
-        if hasattr(command, 'internallyUsedName'):
-            name = command.internallyUsedName
-        else:
-            name = 'XXX'
+        name = getattr(command, 'internallyUsedName', 'XXX')
         self.title = name + '...'
         try:
             self.options = command.options
         except Exception as error:
-            logging.exception(error)
-        
+            logger.exception(error)
+
+    def allOptions(self) -> list[str]:
+        return list(getattr(manager.command, "options", None) or [])
+
     def onKeyDown(self, key):
-        '''
-        '''
         self.processKeys(key)
-        return False
-        
+
     def onKeyUp(self, key):
         '''
-            <Enter> Up: Execute 
+            <Enter> Up: Execute
             <Esc> Up: Deactivate
         '''
         if key.id == KeyInfo.enter:
             self.execute(key)
         elif key.id == KeyInfo.cancel:
             self.cancel()
-        return False
-        
-    def findFunction(self, option, entry):
-        return option.lower().find(entry)
-    
-#
-#
-#
 
+    def findFunction(self, option, entry):
+        return option.lower().find(entry.lower())
+
+
+#
+#
+#
 class KeyInfo:
-    modifiers = {win32con.VK_LSHIFT:0, 
+    modifiers = {win32con.VK_SHIFT:0,
+                 win32con.VK_CONTROL:0,
+                 win32con.VK_MENU:0,
+                 win32con.VK_LSHIFT:0,
                  win32con.VK_RSHIFT:0,
                  win32con.VK_LMENU:0,
                  win32con.VK_RMENU:0,
                  win32con.VK_LCONTROL:0,
                  win32con.VK_RCONTROL:0}
-                 
+
     autoComplate = [win32con.VK_RIGHT, win32con.VK_TAB, win32con.VK_END]
-    
+
     previous = [win32con.VK_UP, win32con.VK_PRIOR]
-    
+
     next = [win32con.VK_DOWN, win32con.VK_NEXT]
-    
+
     back = [win32con.VK_LEFT, win32con.VK_BACK]
-           
+
     ignored = [win32con.VK_HOME, win32con.VK_RETURN]
-    
+
+    # The key of the registered hotkey, set by the Controller
     activation = win32con.VK_CAPITAL
-    
+
     cancel = win32con.VK_ESCAPE
-    
+
     enter = win32con.VK_RETURN
-    
+
     @classmethod
     def hasModifiers(cls):
         for key in KeyInfo.modifiers:
             if KeyInfo.modifiers[key]:
                 return True
         return False
-        
+
     def __init__(self, evt: KeyboardEvent):
         self.evt = evt
         self.id = evt.KeyID
         self.chr = evt.Ascii
-        
+
+
 #=============================================================================
 #===
 #=============================================================================
 class Controller:
-    '''
-    '''            
-    def __init__(self, handler: ControllerHandler):
-        '''
-        '''
-        self.__inExecution = False 
+    # Time given to the target window to process getting the focus back before a command runs
+    FOCUS_SETTLE_TIME = 0.05
+
+    def __init__(self, handler: ControllerHandler, activationKey: int = win32con.VK_CAPITAL,
+                 onDeactivated: Callable[[], None] | None = None):
+        KeyInfo.activation = activationKey
+        self.handler = handler
+        self.onDeactivated = onDeactivated
+
         self.__commandState = CommandState(self)
         self.__optionState = OptionState(self)
-        self.__state = None
+        self.__state: BaseState | None = None
 
-        # Activation is requested from the keyboard hook thread but performed on another thread (after a
-        # round trip through the main process). Key events received in between are buffered and replayed
-        # once the activation is completed, otherwise they are processed against a stale state.
-        self.__lock = threading.Lock()
-        self.__activationPending = False
-        self.__pendingKeys: list[tuple[str, KeyboardEvent]] = []
-        self.__activationRequestedAt = 0.0
-        
+        # The window which was in the foreground when the hotkey was pressed
+        self.targetHwnd: int | None = None
+
         Manager.commandsFolder = COMMANDS_FOLDER
         manager.refresh()
 
-        self.handler = handler
-        self.keyboard_focused = None
-        self.__hookManager = KeyboardListener()                    
-        if self.__hookManager:
-            # self.__hookManager.handler = self.processKey
-            # self.__hookManager.hook(keyboard=True, mouse=False)
-            self.__hookManager.KeyDown = self.__onKeyDown
-            self.__hookManager.KeyUp = self.__onKeyUp
-            # self.__hookManager.HookKeyboard()
-        
-        self.__inExecution = False
-        
-    @property 
-    def keyboard(self) -> KeyboardListener | None :
-        return self.__hookManager
+    @property
+    def active(self) -> bool:
+        return self.__state is not None
 
     #---
-    def __del__(self):
-        if self.__hookManager:
-            self.__hookManager.stop()
-    
-    # Fail-safe: if an activation never completes we must not keep swallowing the keyboard
-    ACTIVATION_TIMEOUT = 2.0
-
-    def __bufferIfActivationPending(self, kind: str, evt: KeyboardEvent) -> bool:
-        """Called from the keyboard hook thread. Returns True if the event is buffered (and should be suppressed)"""
-        with self.__lock:
-            if not self.__activationPending:
-                return False
-            if time.monotonic() - self.__activationRequestedAt > Controller.ACTIVATION_TIMEOUT:
-                logging.getLogger("CONTROLLER").warning("Activation did not complete in time, releasing the keyboard")
-                self.__activationPending = False
-                self.__pendingKeys = []
-                return False
-            self.__pendingKeys.append((kind, evt))
-            return True
-
-    #---
-    def __onKeyUp(self, evt: KeyboardEvent):
-        '''
-        Key Up event is received for each key press of user. We have following cases:
-            * Just return if we are in execution
-            * Update modifier keys if this is a modifier one
-            * Inform current state if there is one
-            * Cancel activation Key up event, we don't pass key down for activation key, so no key up
-        '''  
-        if self.__inExecution:
-            return True
-            
-        key = KeyInfo(evt)      
-        if  key.id in KeyInfo.modifiers:
-            KeyInfo.modifiers[key.id] = False
-            return True
-
-        if self.__bufferIfActivationPending("up", evt):
-            return False
-                
-        if self.__state:
-            return self.__state.onKeyUp(key)
-        elif key.id == KeyInfo.activation:
-            return False
-            
-        return True
-        
-    #---    
-    def __onKeyDown(self, evt: KeyboardEvent):
-        '''
-        Key Down event is received for all key downs from user. We have following cases:
-            * Just return if we are in execution
-            * Update modifiers if this is a modifier key
-            * Inform the current state if there is one
-            * Activate command state if there is nothing and this activation key
-        '''
-        if self.__inExecution:
-            return True
-            
+    def keyDown(self, evt: KeyboardEvent):
         key = KeyInfo(evt)
-        if  key.id in KeyInfo.modifiers:
+        if key.id in KeyInfo.modifiers:
             KeyInfo.modifiers[key.id] = True
-            return True
-
-        if self.__bufferIfActivationPending("down", evt):
-            return False
-
-        with self.__lock:
-            if self.__state is None and key.id == KeyInfo.activation:
-                self.__activationPending = True
-                self.__activationRequestedAt = time.monotonic()
-                self.__pendingKeys = []
-                manager.sendMessage("activate", (None, None))
-                return False
-        
+            return
         if self.__state:
-            return self.__state.onKeyDown(key)
-        return True
+            self.__state.onKeyDown(key)
+
+    #---
+    def keyUp(self, evt: KeyboardEvent):
+        key = KeyInfo(evt)
+        if key.id in KeyInfo.modifiers:
+            KeyInfo.modifiers[key.id] = False
+            return
+        if self.__state:
+            self.__state.onKeyUp(key)
+
+    #---
+    def activationKeyReleased(self):
+        """
+            Called when the activation key was released before the prompt window got the focus, so its key up
+            event went to the other window. Same as receiving it ourselves, if nothing else happened meanwhile
+        """
+        if self.__state is self.__commandState and self.__commandState.isTransient:
+            self.__state.onKeyUp(KeyInfo(KeyboardEvent(KeyID=KeyInfo.activation, Ascii="")))
+
+    #---
+    def activate(self, targetHwnd: int | None):
+        """Hotkey is pressed while targetHwnd was in the foreground"""
+        if self.__state is not None:
+            logger.debug("Already active, ignoring the activation")
+            return
+        self.targetHwnd = targetHwnd
+        try:
+            applications.setCurrent(targetHwnd)
+        except Exception:
+            logger.exception("Could not identify the application")
+        for key in KeyInfo.modifiers:
+            KeyInfo.modifiers[key] = False
+        manager.command = None
+        self.__setState(self.__commandState)
+
+    def __setState(self, state: BaseState):
+        if self.__state:
+            self.__state.deactivate()
+        self.__state = state
+        state.activate(manager.command)
+        self.handler.onTitleChanged(state.title)
+        self.handler.onControllerMessage(ControllerHandler.activated)
 
     #---
     def cancel(self):
-        '''
-        '''
-        try:
-            self.__state = None
-            manager.command = None
-            manager.lastWindowHandle = -1
-            #TODO: self.handler.deactivated()
-            if self.keyboard_focused:
-                try:
-                    self.keyboard_focused.set_focus()
-                except Exception:
-                    logging.exception("Could not set the focus back ")
-
-            self.handler.onControllerMessage(ControllerHandler.deactivated)
-
-        except Exception as error:
-            logging.exception(error)
-    
-    #---
-    def activate(self, state, evt):
-        try:
-            applications.setCurrent()
-        except Exception as error:
-            logging.exception(error)
-
-        if state is None:
-            state = self.__commandState
-            try:
-                # self.keyboard_focused = HwndWrapper(win32gui.GetFocus())
-                self.keyboard_focused = HwndWrapper(win32gui.GetForegroundWindow())
-                logging.debug(f"ACTIVE: Focused element: {self.keyboard_focused}")
-            except Exception:
-                logging.exception("could not get focus element")
-                self.keyboard_focused = None 
-
-        assert(state)
-        try:
-            if self.__state:
-                self.__state.deactivate()
-            state.activate(manager.command)
-            self.handler.onControllerMessage(ControllerHandler.activated)
-        except Exception:
-            logging.exception("Activation failed")
-            with self.__lock:
-                self.__activationPending = False
-                self.__pendingKeys = []
-            return
-
-        with self.__lock:
-            # Publish the state only once it is fully activated, then replay the keys received meanwhile.
-            # The lock is held during the replay so new key events are processed after the buffered ones
-            self.__state = state
-            pendingKeys, self.__pendingKeys = self.__pendingKeys, []
-            self.__activationPending = False
-            for kind, evt in pendingKeys:
-                key = KeyInfo(evt)
-                logging.getLogger("CONTROLLER").debug(f"Replay  {kind:4} vk={key.id:#04x}")
-                try:
-                    if kind == "down":
-                        state.onKeyDown(key)
-                    else:
-                        state.onKeyUp(key)
-                except Exception:
-                    logging.exception("Could not replay the key event")
+        self.__deactivate()
 
     #---
-    def execute(self, entry, evt):
+    def execute(self, entry: str):
+        commandName = self.__commandState.complatedEntry
+        run: Callable[[], object] | None = None
         try:
-            if self.keyboard_focused is not None and self.keyboard_focused.handle is not None:
-                win32gui.SetForegroundWindow(self.keyboard_focused.handle)
-        except Exception:
-            logging.exception("Could not set the foreground object")
-        self.__inExecution = True
-        try:
-            deactivate = True
-            assert(self.__state)
-            
-            commandName = self.__commandState.complatedEntry
-            optionName = self.__optionState.complatedEntry
-            
-            if manager.command:
-                #print 'This was already in option state, so direct execution'
-                # assert (entry == optionName)
-                manager.command.execute(commandName, entry)
-            else:
-                #print 'This was in command state, we first need to get the command'
-                if entry != '':
-                    manager.command = entry
-                    cmd = manager.command
-                else:
-                    cmd = None
-                if cmd:
-                    if hasattr(cmd, 'options'):
-                        options = cmd.options
-                    else:
-                        options = None
-                        
-                    if options is None:
-                        #print 'No Options, we execute'
-                        cmd.execute(commandName, optionName)
-                    else:
-                        #print 'Should switch to options state'
-                        deactivate = False
+            cmd = manager.command
+            if cmd:
+                # We are in option state, the entry is the option
+                run = lambda: cmd.execute(commandName, entry)
+            elif entry:
+                manager.command = entry
+                cmd = manager.command
+                if cmd is not None:
+                    if getattr(cmd, 'options', None) is not None:
+                        # The command needs an option first
                         cmd.internallyUsedName = commandName
-                        self.activate(self.__optionState, evt)
-        except Exception as error:
-            deactivate = True
-            logging.exception(error)
-            
-        if deactivate:
-            if self.__state:
-                self.__state.deactivate()
-                self.__state = None
-            manager.command = None
-            manager.lastWindowHandle = -1
-            self.handler.onControllerMessage(ControllerHandler.deactivated)
+                        self.__setState(self.__optionState)
+                        return
+                    run = lambda: cmd.execute(commandName, '')
+        except Exception:
+            logger.exception(f"Failed to execute: {entry}")
 
-        self.__inExecution = False
-        
-         
+        # Give the focus back first so the command acts on the target window
+        self.__deactivate()
+        if run is not None:
+            time.sleep(Controller.FOCUS_SETTLE_TIME)
+            try:
+                run()
+            except Exception:
+                logger.exception(f"Command failed: {commandName}")
 
-        
+    #---
+    def __deactivate(self):
+        if self.__state:
+            self.__state.deactivate()
+        self.__state = None
+        manager.command = None
+        # Restore the focus while our window is still in the foreground, Windows only allows the foreground
+        # process to change the foreground window
+        self.__restoreFocus()
+        self.handler.onControllerMessage(ControllerHandler.deactivated)
+        if self.onDeactivated:
+            try:
+                self.onDeactivated()
+            except Exception:
+                logger.exception("onDeactivated failed")
+
+    def __restoreFocus(self):
+        hwnd = self.targetHwnd
+        self.targetHwnd = None
+        if not hwnd or not win32gui.IsWindow(hwnd):
+            return
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            logger.warning(f"Could not give the focus back to {hwnd}", exc_info=True)
+
+
 #=============================================================================
 #===
 #=============================================================================
 if __name__ == '__main__':
-    pass 
+    pass

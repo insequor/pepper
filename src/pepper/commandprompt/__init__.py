@@ -1,12 +1,3 @@
 """
+    Command prompt: hotkey activation, the prompt window and the controller state machine
 """
-# Standard Imports
-
-# Third Party Imports 
-
-# Internal Imports
-from .app import App
-
-
-if __name__ == "__main__":
-    pass 

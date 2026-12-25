@@ -17,7 +17,6 @@ import time
 from xml.etree import ElementTree
 
 #thirdparty
-import pytz
 import pywintypes
 import win32com as com
 import win32com.client as client
@@ -114,7 +113,7 @@ class MSOneNotePage (object):
 
     def commit(self):
         # TODO: No idea why I can't pass datetime.datetime.now()
-        date = pytz.utc.localize(datetime.datetime(year=1899, month=12, day=30))
+        date = datetime.datetime(year=1899, month=12, day=30, tzinfo=datetime.timezone.utc)
         value = ElementTree.tostring(self.xml.getroot(), encoding="unicode")
         value = value.replace("ns0:", "one:").replace(":ns0", ":one")
         # value = self.__content 

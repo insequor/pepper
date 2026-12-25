@@ -7,11 +7,10 @@
 from importlib import reload, import_module
 from inspect import cleandoc
 import logging
-from multiprocessing.connection import PipeConnection
 import os
 from pathlib import Path
 import sys
-from typing import Any 
+from typing import Any, Callable
 
 #Third Party Imports
 
@@ -101,7 +100,8 @@ class Manager(Singleton):
             
     #--
     def __init__(self, ui=None, wx=None, applications_deprecate=None):
-        self.connection: PipeConnection | None = None 
+        # Receives application level messages from commands, e.g. ("exit", None)
+        self.messageHandler: Callable[[str, Any], None] | None = None
 
         self.ui = ui
         self.wx = wx
@@ -176,8 +176,10 @@ class Manager(Singleton):
             self.addCommand(cmd)
 
     def sendMessage(self, msg: str, data: Any = None):
-        if self.connection:
-            self.connection.send({"key": msg, "data": data}) 
+        if self.messageHandler:
+            self.messageHandler(msg, data)
+        else:
+            logging.warning(f"No message handler for '{msg}'")
 
 
 manager = Manager()

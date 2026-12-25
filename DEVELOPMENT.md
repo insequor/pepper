@@ -1,14 +1,15 @@
 # Notes on Development
 
-## Application Structure 
+## Application Structure
 
-Pepper will act as a hub for several applications  that might be designed for different purposes. For example, I'd like to use the command prompt interface for quick access. Web View will be the user interface executing commands. Below sections captures the notes for different applications.
+Pepper runs as a single process (`pepper.app`):
 
-### App
-This represents the main pepper application. It is there to act as a central hub allowing other applications use to communicate.
+* **Hotkey thread** (`commandprompt/hotkey.py`): registers the hotkey with `RegisterHotKey` and runs a message
+  loop. On activation it hands the window that was in the foreground to the UI thread through a queue.
+* **UI thread** (main): the tkinter prompt window (`commandprompt/prompt.py`) and the controller state machine
+  (`commandprompt/controller.py`). The prompt takes the focus while it is open, so it receives the keys itself.
+  When it closes, the focus goes back to the previous window and then the command runs.
+* **Commands** (`commands/`) are plugin modules loaded by `commandprompt/commander.py`. App specific wrappers
+  live in `applications/`.
 
-### WebServer
-A local webserver. I am not sure if we will need this yet but it looks like a good idea to be able to present information to the user.
-
-### Command Prompt
-Show a simple command prompt based UI for main interface 
+See `docs/architecture-review.md` for the review this structure comes from, and `bd list` for the planned work.
