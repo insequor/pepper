@@ -18,16 +18,13 @@ uv sync
 uv run pepper
 ```
 
-Press `CapsLock` to open the command prompt. Either hold it while typing and release to execute (quasimodal), or
+Press `F13` to open the command prompt. Either hold it while typing and release to execute (quasimodal), or
 tap it, type, and press `Enter` (`Esc` cancels). The `exit` command closes the application.
 
 The prompt takes the focus while it is open and gives it back to the previous window before a command runs. No
 keyboard hook is used, the hotkey is registered with Windows (`RegisterHotKey`).
 
-Set `PEPPER_HOTKEY` to use another hotkey, e.g. `f13` or `ctrl+alt+space`. Windows still switches CapsLock on when
-it is used as the hotkey, Pepper switches it back off when the prompt closes. To avoid that entirely, remap
-CapsLock to an unused key such as F13 (PowerToys Keyboard Manager, a Scancode Map, or your keyboard's firmware)
-and use `PEPPER_HOTKEY=f13`.
+Set `PEPPER_HOTKEY` to use another hotkey, e.g. `ctrl+alt+space`.
 
 ## Running the tests
 

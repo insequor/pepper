@@ -8,6 +8,7 @@
 import logging
 import queue
 import signal
+import ctypes
 import sys
 import tkinter as tk
 
@@ -34,9 +35,15 @@ def main() -> int:
     activations: queue.SimpleQueue[int] = queue.SimpleQueue()
     listener = HotkeyListener(hotkey, activations.put)
 
+    # Creating the Tk window activates it, even if it is hidden right away; give the foreground back afterwards
+    user32 = ctypes.windll.user32
+    previousForeground = user32.GetForegroundWindow()
     root = tk.Tk()
     prompt = PromptWindow(root)
-    controller = Controller(prompt, activationKey=hotkey.vk, onDeactivated=listener.switchToggleOff)
+    root.update_idletasks()
+    if previousForeground:
+        user32.SetForegroundWindow(previousForeground)
+    controller = Controller(prompt, activationKey=hotkey.vk)
     prompt.controller = controller
 
     def onMessage(msg: str, data):
@@ -69,7 +76,6 @@ def main() -> int:
     try:
         root.mainloop()
     finally:
-        listener.switchToggleOff()
         listener.stop()
         listener.join(timeout=2)
         root.destroy()

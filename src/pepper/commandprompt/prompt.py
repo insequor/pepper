@@ -12,8 +12,6 @@ import tkinter as tk
 import tkinter.font as tkfont
 
 # Third Party Imports
-import win32con
-import win32gui
 
 # Internal Imports
 from .controller import Controller, ControllerHandler, KeyboardEvent, KeyInfo
@@ -21,9 +19,9 @@ from .controller import Controller, ControllerHandler, KeyboardEvent, KeyInfo
 
 logger = logging.getLogger("PROMPT")
 user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
 
 GA_ROOT = 2
-TK_LOCK_MASK = 0x0002   # CapsLock bit of tk.Event.state
 
 BACKGROUND = "#1e1e2e"
 FOREGROUND = "#cdd6f4"
@@ -75,6 +73,7 @@ class PromptWindow(ControllerHandler):
 
         root.bind("<KeyPress>", self.__onKeyPress)
         root.bind("<KeyRelease>", self.__onKeyRelease)
+        root.bind("<FocusOut>", self.__onFocusOut)
 
     #
     # Window handling
@@ -90,20 +89,56 @@ class PromptWindow(ControllerHandler):
         y = root.winfo_screenheight() // 4
         root.geometry(f"{self.WIDTH}x{root.winfo_reqheight()}+{x}+{y}")
         root.deiconify()
+        self.focus()
+
+    def focus(self):
+        root = self.root
         root.lift()
         root.attributes("-topmost", True)
         root.update_idletasks()
-        try:
-            # Allowed since our process received the hotkey, i.e. the last input event
-            win32gui.SetForegroundWindow(self.hwnd)
-        except Exception:
-            logger.warning("Could not bring the prompt to the foreground", exc_info=True)
+        if not self.__bringToForeground(self.hwnd):
+            logger.warning("Could not bring the prompt to the foreground")
         root.focus_force()
         # If the activation key was released before we got the focus, its key up went to the other window
         root.after(30, self.__checkActivationKeyReleased)
+        # If we never got the focus there won't be a FocusOut event, the keys go elsewhere: give up
+        root.after(150, self.__checkFocusLost)
+
+    @staticmethod
+    def __bringToForeground(hwnd: int) -> bool:
+        """
+            SetForegroundWindow is normally allowed since our process received the hotkey, but Windows may
+            still refuse it (e.g. the user was typing meanwhile). Then attach to the input of the foreground
+            window's thread and retry, which is the usual workaround
+        """
+        if user32.SetForegroundWindow(hwnd) and user32.GetForegroundWindow() == hwnd:
+            return True
+        foreground = user32.GetForegroundWindow()
+        foregroundThread = user32.GetWindowThreadProcessId(foreground, None)
+        ourThread = kernel32.GetCurrentThreadId()
+        attached = bool(foregroundThread) and foregroundThread != ourThread and \
+            bool(user32.AttachThreadInput(ourThread, foregroundThread, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(ourThread, foregroundThread, False)
+        return user32.GetForegroundWindow() == hwnd
 
     def hide(self):
         self.root.withdraw()
+
+    def __onFocusOut(self, event: tk.Event):
+        # Tk sends FocusOut also for transitions inside our own window, check a bit later where the focus is
+        self.root.after(150, self.__checkFocusLost)
+
+    def __checkFocusLost(self):
+        if not (self.controller and self.controller.active):
+            return
+        if user32.GetForegroundWindow() != self.hwnd:
+            logger.debug("Prompt lost the focus, closing it")
+            self.controller.abandon()
 
     def __checkActivationKeyReleased(self):
         if self.controller and self.controller.active and not (user32.GetAsyncKeyState(KeyInfo.activation) & 0x8000):
@@ -114,25 +149,13 @@ class PromptWindow(ControllerHandler):
     #
     def __onKeyPress(self, event: tk.Event):
         if self.controller:
-            self.controller.keyDown(KeyboardEvent(KeyID=event.keycode, Ascii=self.__char(event)))
+            self.controller.keyDown(KeyboardEvent(KeyID=event.keycode, Ascii=event.char))
         return "break"
 
     def __onKeyRelease(self, event: tk.Event):
         if self.controller:
-            self.controller.keyUp(KeyboardEvent(KeyID=event.keycode, Ascii=self.__char(event)))
+            self.controller.keyUp(KeyboardEvent(KeyID=event.keycode, Ascii=event.char))
         return "break"
-
-    @staticmethod
-    def __char(event: tk.Event) -> str:
-        """
-            When CapsLock is the hotkey, pressing it also switches caps on (RegisterHotKey can't prevent that,
-            it is switched back off when the prompt closes). Undo its effect on the letters typed meanwhile
-        """
-        char = event.char
-        capsOn = bool(int(event.state) & TK_LOCK_MASK)
-        if KeyInfo.activation == win32con.VK_CAPITAL and capsOn and char.isalpha():
-            char = char.swapcase()
-        return char
 
     #
     # ControllerHandler
@@ -143,6 +166,8 @@ class PromptWindow(ControllerHandler):
                 self.__render()
                 if self.root.state() == "withdrawn":
                     self.show()
+                else:
+                    self.focus()
             case ControllerHandler.deactivated:
                 self.hide()
 

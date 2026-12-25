@@ -12,7 +12,6 @@ from ctypes import wintypes
 from dataclasses import dataclass
 import logging
 import threading
-import time
 from typing import Callable
 
 # Third Party Imports
@@ -33,11 +32,6 @@ MOD_NOREPEAT = 0x4000
 
 HOTKEY_ID = 1
 
-# Posted to the hotkey thread to switch the toggle key off there
-WM_SWITCH_TOGGLE_OFF = win32con.WM_APP + 1
-
-TOGGLE_KEYS = (win32con.VK_CAPITAL, win32con.VK_NUMLOCK, win32con.VK_SCROLL)
-
 
 @dataclass(frozen=True)
 class Hotkey:
@@ -45,15 +39,9 @@ class Hotkey:
     modifiers: int = 0
     text: str = ""
 
-    @property
-    def isToggleKey(self) -> bool:
-        return self.vk in TOGGLE_KEYS
-
 
 _MODIFIERS = {"ctrl": MOD_CONTROL, "control": MOD_CONTROL, "alt": MOD_ALT, "shift": MOD_SHIFT, "win": MOD_WIN}
 _KEYS = {
-    "capslock": win32con.VK_CAPITAL,
-    "scrolllock": win32con.VK_SCROLL,
     "space": win32con.VK_SPACE,
     "pause": win32con.VK_PAUSE,
     "insert": win32con.VK_INSERT,
@@ -62,7 +50,7 @@ _KEYS = {
 
 
 def parseHotkey(text: str) -> Hotkey:
-    """Parse hotkeys like 'capslock', 'f13', 'ctrl+alt+space' or 'win+shift+p'"""
+    """Parse hotkeys like 'f13', 'ctrl+alt+space' or 'win+shift+p'"""
     *modifierNames, keyName = [part.strip().lower() for part in text.split("+")]
     modifiers = 0
     for name in modifierNames:
@@ -89,8 +77,6 @@ class HotkeyListener(threading.Thread):
         self.registered = False
         self.__ready = threading.Event()
         self.__threadId = 0
-        # Hotkey presses before this time (time.monotonic) are ignored, used when we inject the key ourselves
-        self.__ignoreUntil = 0.0
 
     def run(self):
         self.__threadId = win32api.GetCurrentThreadId()
@@ -106,11 +92,7 @@ class HotkeyListener(threading.Thread):
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_SWITCH_TOGGLE_OFF:
-                    self.__switchToggleOff()
-                elif msg.message == win32con.WM_HOTKEY and msg.wParam == HOTKEY_ID:
-                    if time.monotonic() < self.__ignoreUntil:
-                        continue
+                if msg.message == win32con.WM_HOTKEY and msg.wParam == HOTKEY_ID:
                     target = user32.GetForegroundWindow()
                     try:
                         self.callback(target)
@@ -129,24 +111,6 @@ class HotkeyListener(threading.Thread):
     def stop(self):
         if self.__threadId:
             user32.PostThreadMessageW(self.__threadId, win32con.WM_QUIT, 0, 0)
-
-    def switchToggleOff(self):
-        """
-            RegisterHotKey does not prevent Windows from switching the toggle state of the key (CapsLock etc.).
-            Switch it back off by sending the key once more and ignore the resulting hotkey message.
-
-            Done on the hotkey thread: it has no keyboard input of its own, so GetKeyState reflects the system
-            state there, while the UI thread may see a stale state
-        """
-        if self.hotkey.isToggleKey and self.__threadId and self.is_alive():
-            user32.PostThreadMessageW(self.__threadId, WM_SWITCH_TOGGLE_OFF, 0, 0)
-
-    def __switchToggleOff(self):
-        if not (user32.GetKeyState(self.hotkey.vk) & 1):
-            return
-        self.__ignoreUntil = time.monotonic() + 0.5
-        win32api.keybd_event(self.hotkey.vk, 0, 0, 0)
-        win32api.keybd_event(self.hotkey.vk, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
 if __name__ == "__main__":
